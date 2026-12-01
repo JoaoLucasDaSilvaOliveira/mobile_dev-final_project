@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Modify this file to customize your launch splash screen -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="?android:colorBackground" />
+    <!-- Mesma cor de fundo do app, para emendar com a splash do Flutter. -->
+    <item><color android:color="#FFF7F8F4" /></item>
 
     <!-- You can insert your own image assets here -->
     <!-- <item>

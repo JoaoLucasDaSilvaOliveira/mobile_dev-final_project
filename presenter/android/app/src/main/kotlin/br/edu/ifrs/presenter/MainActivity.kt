@@ -10,10 +10,11 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "sala/servidor")
             .setMethodCallHandler { call, result ->
-                if (call.method == "executavel") {
-                    result.success(File(applicationInfo.nativeLibraryDir, "libmockup_server.so").absolutePath)
-                } else {
-                    result.notImplemented()
+                when (call.method) {
+                    "executavel" -> result.success(File(applicationInfo.nativeLibraryDir, "libmockup_server.so").absolutePath)
+                    // Armazenamento interno do app: sobrevive a reinícios, some ao desinstalar.
+                    "banco" -> result.success(File(filesDir, "historico.db").absolutePath)
+                    else -> result.notImplemented()
                 }
             }
     }

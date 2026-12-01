@@ -1,4 +1,5 @@
-// Comando mockup-server simula a API de catálogo da loja.
+// Comando mockup-server simula a API de catálogo da loja e guarda o
+// histórico de visitas num arquivo SQLite.
 //
 // Ele é iniciado como processo filho pelo app presenter, escuta apenas em
 // loopback numa porta efêmera e anuncia essa porta na primeira linha do stdout.
@@ -8,6 +9,7 @@ package main
 
 import (
 	"crypto/subtle"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,35 +54,138 @@ var produtos = [...]Produto{
 	{"assets/produtos/planters.jpg", "Kit de vasos com suporte - R$ 89,90", "Vasos decorativos para organizar plantas na bancada."},
 }
 
-// handler monta as rotas da API protegidas pelo token de sessão.
+// handler monta as rotas da API, todas protegidas pelo token de sessão.
 // Fica separado de main para poder ser exercitado com httptest.
-func handler(token string) http.Handler {
+func handler(token string, db *sql.DB) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /produtos/{indice}", func(w http.ResponseWriter, r *http.Request) {
-		// Autenticação vem antes da validação do índice para não revelar o
-		// tamanho do catálogo a quem não tem o token. A comparação em tempo
-		// constante evita vazar o token por diferença de tempo de resposta.
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
+		i, err := strconv.Atoi(r.PathValue("indice"))
+		if err != nil || !noCatalogo(i) {
+			erroIndice(w)
+			return
+		}
+		responderJSON(w, http.StatusOK, produtos[i])
+	})
+
+	// CRUD do histórico de visitas.
+	mux.HandleFunc("GET /visitas", func(w http.ResponseWriter, r *http.Request) {
+		visitas, err := listarVisitas(db)
+		if err != nil {
+			erroInterno(w, err)
+			return
+		}
+		responderJSON(w, http.StatusOK, visitas)
+	})
+	mux.HandleFunc("POST /visitas", func(w http.ResponseWriter, r *http.Request) {
+		var corpo struct {
+			Indice *int `json:"indice"`
+		}
+		if !lerJSON(w, r, &corpo) || corpo.Indice == nil || !noCatalogo(*corpo.Indice) {
+			erroIndice(w)
+			return
+		}
+		v, err := criarVisita(db, *corpo.Indice)
+		if err != nil {
+			erroInterno(w, err)
+			return
+		}
+		responderJSON(w, http.StatusCreated, v)
+	})
+	mux.HandleFunc("PATCH /visitas/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var corpo struct {
+			Favorita *bool `json:"favorita"`
+		}
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || !lerJSON(w, r, &corpo) || corpo.Favorita == nil {
+			http.Error(w, `Esperado {"favorita": true|false}`, http.StatusBadRequest)
+			return
+		}
+		v, err := favoritarVisita(db, id, *corpo.Favorita)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			erroInterno(w, err)
+			return
+		}
+		responderJSON(w, http.StatusOK, v)
+	})
+	mux.HandleFunc("DELETE /visitas/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		existia, err := removerVisita(db, id)
+		if err != nil {
+			erroInterno(w, err)
+			return
+		}
+		if !existia {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("DELETE /visitas", func(w http.ResponseWriter, r *http.Request) {
+		if err := limparVisitas(db); err != nil {
+			erroInterno(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	return autenticado(token, mux)
+}
+
+// autenticado barra qualquer requisição sem o token antes de chegar às rotas,
+// para não revelar nada (nem o tamanho do catálogo) a quem não tem acesso.
+// A comparação em tempo constante evita vazar o token pelo tempo de resposta.
+func autenticado(token string, next http.Handler) http.Handler {
+	esperado := []byte("Bearer " + token)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), esperado) != 1 {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "Token inválido", http.StatusUnauthorized)
 			return
 		}
-		i, err := strconv.Atoi(r.PathValue("indice"))
-		if err != nil || i < 0 || i >= len(produtos) {
-			http.Error(w, fmt.Sprintf("Índice esperado de 0 a %d", len(produtos)), http.StatusBadRequest)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		json.NewEncoder(w).Encode(produtos[i])
+		next.ServeHTTP(w, r)
 	})
-	return mux
 }
 
-// main valida o token, abre a porta e serve até o stdin ser fechado.
+func noCatalogo(i int) bool { return i >= 0 && i < len(produtos) }
+
+func erroIndice(w http.ResponseWriter) {
+	http.Error(w, fmt.Sprintf("Índice esperado de 0 a %d", len(produtos)-1), http.StatusBadRequest)
+}
+
+func erroInterno(w http.ResponseWriter, err error) {
+	log.Print(err)
+	http.Error(w, "Erro interno", http.StatusInternalServerError)
+}
+
+// lerJSON decodifica o corpo (limitado a 1 KiB) em destino.
+func lerJSON(w http.ResponseWriter, r *http.Request, destino any) bool {
+	return json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(destino) == nil
+}
+
+func responderJSON(w http.ResponseWriter, status int, valor any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(valor)
+}
+
+// main valida os argumentos, abre o banco e a porta e serve até o stdin
+// ser fechado.
 func main() {
-	if len(os.Args) != 2 || os.Args[1] == "" {
-		log.Fatal("Informe a chave da sessão como argumento")
+	if len(os.Args) != 3 || os.Args[1] == "" || os.Args[2] == "" {
+		log.Fatal("Uso: mockup-server <chave-da-sessao> <arquivo-do-banco>")
 	}
+	db, err := abrirBanco(os.Args[2])
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
 	// Porta 0 deixa o SO escolher uma livre; tcp4 + 127.0.0.1 restringe
 	// o acesso à própria máquina.
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -88,7 +193,7 @@ func main() {
 		log.Fatal(err)
 	}
 	// ReadHeaderTimeout protege contra clientes lentos (Slowloris).
-	server := &http.Server{Handler: handler(os.Args[1]), ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Handler: handler(os.Args[1], db), ReadHeaderTimeout: 5 * time.Second}
 	// Vínculo de ciclo de vida com o processo pai: quando o stdin chega a EOF
 	// o servidor se encerra. O pipe fecha mesmo quando o sistema encerra o presenter abruptamente.
 	go func() {
@@ -98,6 +203,6 @@ func main() {
 	// Handshake: a primeira linha do stdout é a porta, lida pelo presenter.
 	fmt.Println(listener.Addr().(*net.TCPAddr).Port)
 	if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Fatal(err)
+		log.Print(err)
 	}
 }

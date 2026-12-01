@@ -65,7 +65,7 @@ val ndkDirectory = androidComponents.sdkComponents.ndkDirectory
 goTargets.forEach { (abi, target) ->
     val executable = goLibraries.map { it.file("$abi/libmockup_server.so") }
     val buildServer = tasks.register<Exec>("buildGoServer" + abi.replace("-", "_")) {
-        inputs.files(goSource.resolve("main.go"), goSource.resolve("go.mod"))
+        inputs.files(fileTree(goSource) { include("*.go", "go.mod", "go.sum") })
         outputs.file(executable)
         workingDir(goSource)
         doFirst {

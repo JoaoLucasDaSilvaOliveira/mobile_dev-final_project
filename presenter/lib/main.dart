@@ -11,6 +11,7 @@ import 'package:go_router/go_router.dart';
 import 'mapa.dart';
 import 'painel_produto.dart';
 import 'server.dart';
+import 'splash.dart';
 import 'visitas.dart';
 
 void main() {
@@ -27,7 +28,10 @@ void main() {
 /// Rotas do app. O [ShellRoute] mantém a barra inferior e limita a largura
 /// do conteúdo (510) para ficar legível em tablets e desktop.
 final router = GoRouter(
+  initialLocation: '/splash',
   routes: [
+    // Fora do shell: a splash ocupa a tela inteira, sem barra inferior.
+    GoRoute(path: '/splash', builder: (_, _) => const Splash()),
     ShellRoute(
       builder: (context, state, child) {
         final historico = state.uri.path == '/historico';
@@ -178,26 +182,47 @@ class Navegacao extends ConsumerWidget {
   }
 }
 
-/// Lista das visitas da sessão, mais recentes primeiro.
+/// Histórico persistido, mais recentes primeiro, com ações de favoritar,
+/// remover e limpar tudo.
 class Historico extends ConsumerWidget {
   const Historico({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final visitas = ref.watch(salaProvider).visitas;
+    final notifier = ref.read(salaProvider.notifier);
     return ListView.builder(
       padding: const EdgeInsets.all(20),
       // Item 0 é o cabeçalho; os demais são as visitas.
       itemCount: visitas.length + 1,
       itemBuilder: (context, i) {
-        if (i > 0) return _ProdutoCard(visitas[i - 1]);
+        if (i > 0) {
+          final visita = visitas[i - 1];
+          return _ProdutoCard(
+            visita,
+            onFavoritar: () =>
+                _executar(context, () => notifier.alternarFavorita(visita)),
+            onRemover: () => _executar(context, () => notifier.remover(visita)),
+          );
+        }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const _Titulo('Histórico'),
+            Row(
+              children: [
+                const Expanded(child: _Titulo('Histórico')),
+                TextButton.icon(
+                  onPressed: visitas.isEmpty
+                      ? null
+                      : () => _confirmarLimpeza(context, notifier),
+                  icon: const Icon(Icons.delete_sweep_outlined),
+                  label: const Text('Limpar histórico'),
+                ),
+              ],
+            ),
             Text(switch (visitas.length) {
-              0 => 'Nenhuma visita nesta sessão',
-              1 => '1 visita nesta sessão',
-              final n => '$n visitas nesta sessão',
+              0 => 'Nenhuma visita registrada',
+              1 => '1 visita registrada',
+              final n => '$n visitas registradas',
             }),
             const SizedBox(height: 20),
             if (visitas.isEmpty)
@@ -213,6 +238,45 @@ class Historico extends ConsumerWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// Pede confirmação antes de apagar tudo, já que não há como desfazer.
+Future<void> _confirmarLimpeza(BuildContext context, Visitas notifier) async {
+  final confirmou = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Limpar histórico?'),
+      content: const Text('Todas as visitas registradas serão apagadas.'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Limpar'),
+        ),
+      ],
+    ),
+  );
+  if (confirmou == true && context.mounted) {
+    await _executar(context, notifier.limparHistorico);
+  }
+}
+
+/// Executa uma ação do histórico e avisa numa SnackBar se o servidor falhar.
+Future<void> _executar(
+  BuildContext context,
+  Future<void> Function() acao,
+) async {
+  try {
+    await acao();
+  } catch (_) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Não foi possível atualizar o histórico.')),
     );
   }
 }
@@ -235,8 +299,14 @@ class _Titulo extends StatelessWidget {
 /// Cartão de uma visita no histórico. A imagem é decorativa para leitores
 /// de tela, pois o nome já descreve o produto.
 class _ProdutoCard extends StatelessWidget {
-  const _ProdutoCard(this.visita);
+  const _ProdutoCard(
+    this.visita, {
+    required this.onFavoritar,
+    required this.onRemover,
+  });
   final Visita visita;
+  final VoidCallback onFavoritar;
+  final VoidCallback onRemover;
   @override
   Widget build(BuildContext context) {
     final p = visita.produto;
@@ -279,6 +349,23 @@ class _ProdutoCard extends StatelessWidget {
                   Text(p.descricao),
                 ],
               ),
+            ),
+            Column(
+              children: [
+                IconButton(
+                  tooltip: visita.favorita ? 'Desfavoritar' : 'Favoritar',
+                  onPressed: onFavoritar,
+                  icon: Icon(
+                    visita.favorita ? Icons.star : Icons.star_border,
+                    color: visita.favorita ? const Color(0xffc98a00) : null,
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Remover do histórico',
+                  onPressed: onRemover,
+                  icon: const Icon(Icons.delete_outline),
+                ),
+              ],
             ),
           ],
         ),

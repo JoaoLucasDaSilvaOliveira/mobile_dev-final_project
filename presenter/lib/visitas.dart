@@ -24,13 +24,43 @@ const reparticoesPorExpositor = 4;
 /// Lugar exato onde o visitante está: qual expositor e qual repartição.
 typedef Posicao = ({Direcao expositor, int reparticao});
 
-/// Registro de um produto visto numa posição.
-typedef Visita = ({Posicao posicao, Produto produto});
+/// Converte a posição no índice linear do catálogo do servidor
+/// (`reparticao * 4 + expositor`) e vice-versa.
+int indiceDe(Posicao p) =>
+    p.reparticao * Direcao.values.length + p.expositor.index;
+Posicao posicaoDe(int indice) => (
+  expositor: Direcao.values[indice % Direcao.values.length],
+  reparticao: indice ~/ Direcao.values.length,
+);
+
+/// Registro persistido de um produto visto numa posição.
+class Visita {
+  const Visita({
+    required this.id,
+    required this.posicao,
+    required this.produto,
+    this.favorita = false,
+  });
+  Visita.fromJson(Map<String, dynamic> json)
+    : this(
+        id: json['id'] as int,
+        posicao: posicaoDe(json['indice'] as int),
+        produto: Produto.fromJson(json['produto'] as Map<String, dynamic>),
+        favorita: json['favorita'] as bool,
+      );
+
+  /// Chave no banco do servidor, usada para atualizar e remover.
+  final int id;
+  final Posicao posicao;
+  final Produto produto;
+  final bool favorita;
+}
 
 /// Estado imutável da sessão de navegação.
 ///
 /// [atual] nulo significa que o visitante está no centro da sala.
-/// [visitas] é o histórico, do mais recente para o mais antigo.
+/// [visitas] espelha o histórico persistido no servidor, do mais recente
+/// para o mais antigo.
 /// [consultando] bloqueia novos movimentos enquanto há requisição em curso.
 class Sala {
   const Sala({
@@ -57,12 +87,12 @@ class Sala {
 
   /// Calcula para onde a seta [movimento] leva, ou `null` se bloqueada.
   ///
-  /// Do centro, vai ao expositor daquela direção (repartição 0). Já num
+  /// Do centro, vai ao expositor daquela direção (repartição 1). Já num
   /// expositor, só as setas paralelas a ele andam entre repartições; as
   /// perpendiculares e os limites do expositor retornam `null`.
   Posicao? destinoPara(Direcao movimento) {
     final posicao = atual?.posicao;
-    if (posicao == null) return (expositor: movimento, reparticao: 0);
+    if (posicao == null) return (expositor: movimento, reparticao: 1);
 
     final vertical =
         posicao.expositor == Direcao.direita ||
@@ -85,10 +115,37 @@ class Sala {
 /// Estado global da sessão; vive enquanto o app estiver aberto.
 final salaProvider = NotifierProvider<Visitas, Sala>(Visitas.new);
 
-/// Controlador das ações do visitante sobre a [Sala].
+/// Controlador das ações do visitante sobre a [Sala] e do CRUD do histórico.
 class Visitas extends Notifier<Sala> {
   @override
-  Sala build() => const Sala();
+  Sala build() {
+    // Sempre que o servidor (re)inicia, recarrega o histórico salvo.
+    ref.listen(serverProvider, (_, servidor) {
+      if (servidor case AsyncData(:final value)) _carregar(value);
+    }, fireImmediately: true);
+    return const Sala();
+  }
+
+  Future<void> _carregar(LocalServer api) async {
+    try {
+      final json = await api.requisitar('GET', '/visitas') as List;
+      if (!ref.mounted) return;
+      _comVisitas([
+        for (final v in json) Visita.fromJson(v as Map<String, dynamic>),
+      ]);
+    } catch (_) {
+      // Sem o histórico prévio o app continua utilizável; a próxima
+      // reinicialização do servidor tenta de novo.
+    }
+  }
+
+  /// Troca só a lista do histórico, preservando o restante do estado.
+  void _comVisitas(List<Visita> visitas) => state = Sala(
+    visitas: visitas,
+    atual: state.atual,
+    consultando: state.consultando,
+    erro: state.erro,
+  );
 
   /// Volta ao centro preservando o histórico.
   void voltarAoCentro() {
@@ -97,7 +154,7 @@ class Visitas extends Notifier<Sala> {
   }
 
   /// Executa o movimento da seta [direcao]: volta ao centro, ignora se
-  /// bloqueado, ou consulta o produto do destino e registra a visita.
+  /// bloqueado, ou registra a visita no servidor, que devolve o produto.
   /// Em falha, mantém a posição anterior, mostra o erro e reinicia o servidor
   /// (via `invalidate`) para a próxima tentativa.
   Future<void> mover(Direcao direcao) async {
@@ -108,34 +165,58 @@ class Visitas extends Notifier<Sala> {
     }
     final posicao = state.destinoPara(direcao);
     if (posicao == null) return;
-    // Guarda o estado para restaurá-lo se a consulta falhar.
-    final anterior = state;
-    state = Sala(
-      visitas: anterior.visitas,
-      atual: anterior.atual,
-      consultando: true,
-    );
+    // Guarda a posição para restaurá-la se a consulta falhar.
+    final anterior = state.atual;
+    state = Sala(visitas: state.visitas, atual: anterior, consultando: true);
     try {
       final api = await ref.read(serverProvider.future);
-      final produto = await api
-          // Mesma fórmula de índice do catálogo no servidor Go.
-          .consultar(
-            posicao.reparticao * Direcao.values.length +
-                posicao.expositor.index,
-          )
+      final json = await api
+          .requisitar('POST', '/visitas', {'indice': indiceDe(posicao)})
           .timeout(const Duration(seconds: 5));
       // O notifier pode ter sido descartado durante o await.
       if (!ref.mounted) return;
-      final visita = (posicao: posicao, produto: produto);
-      state = Sala(atual: visita, visitas: [visita, ...anterior.visitas]);
+      final visita = Visita.fromJson(json! as Map<String, dynamic>);
+      state = Sala(atual: visita, visitas: [visita, ...state.visitas]);
     } catch (_) {
       if (!ref.mounted) return;
       state = Sala(
-        visitas: anterior.visitas,
-        atual: anterior.atual,
+        visitas: state.visitas,
+        atual: anterior,
         erro: 'Falha na consulta. Toque na seta para tentar novamente.',
       );
       ref.invalidate(serverProvider);
     }
+  }
+
+  /// Marca ou desmarca a [visita] como favorita (o "U" do CRUD).
+  Future<void> alternarFavorita(Visita visita) async {
+    final api = await ref.read(serverProvider.future);
+    final json = await api.requisitar('PATCH', '/visitas/${visita.id}', {
+      'favorita': !visita.favorita,
+    });
+    if (!ref.mounted) return;
+    final atualizada = Visita.fromJson(json! as Map<String, dynamic>);
+    _comVisitas([
+      for (final v in state.visitas) v.id == visita.id ? atualizada : v,
+    ]);
+  }
+
+  /// Apaga uma visita do histórico.
+  Future<void> remover(Visita visita) async {
+    final api = await ref.read(serverProvider.future);
+    await api.requisitar('DELETE', '/visitas/${visita.id}');
+    if (!ref.mounted) return;
+    _comVisitas([
+      for (final v in state.visitas)
+        if (v.id != visita.id) v,
+    ]);
+  }
+
+  /// Apaga todo o histórico.
+  Future<void> limparHistorico() async {
+    final api = await ref.read(serverProvider.future);
+    await api.requisitar('DELETE', '/visitas');
+    if (!ref.mounted) return;
+    _comVisitas(const []);
   }
 }

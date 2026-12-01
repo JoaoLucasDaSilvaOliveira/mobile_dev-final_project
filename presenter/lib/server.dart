@@ -12,21 +12,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Ciclo de vida do servidor local, atrelado ao provider.
 ///
-/// Gera um token aleatório por sessão, inicia o executável (no Android o
-/// caminho vem do código nativo via MethodChannel; no desktop fica ao lado
-/// do executável do app) e aguarda a porta na primeira linha do stdout.
+/// Gera um token aleatório por sessão, inicia o executável passando o token
+/// e o arquivo SQLite do histórico, e aguarda a porta na primeira linha do
+/// stdout.
 /// Ao descartar o provider (ou em `ref.invalidate`), o processo é morto e o
 /// stdin fechado — o que também encerra o servidor caso o kill falhe.
 final serverProvider = FutureProvider<LocalServer>((ref) async {
   final random = Random.secure();
   final token = base64UrlEncode(List.generate(32, (_) => random.nextInt(256)));
-  final executable = Platform.isAndroid
-      ? await const MethodChannel('sala/servidor')
-            .invokeMethod<String>('executavel')
-      : File(Platform.resolvedExecutable).parent.uri
-            .resolve('mockup-server')
-            .toFilePath();
-  final process = await Process.start(executable!, [token]);
+  final (executable, banco) = Platform.isAndroid
+      ? await _caminhosAndroid()
+      : _caminhosDesktop();
+  final process = await Process.start(executable, [token, banco]);
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
   void close() {
     client.close(force: true);
@@ -58,10 +55,40 @@ final serverProvider = FutureProvider<LocalServer>((ref) async {
   }
 });
 
+/// No Android, o executável e o banco ficam em pastas do app que só o código
+/// nativo conhece; a `MainActivity` as informa pelo MethodChannel.
+Future<(String, String)> _caminhosAndroid() async {
+  const canal = MethodChannel('sala/servidor');
+  return (
+    (await canal.invokeMethod<String>('executavel'))!,
+    (await canal.invokeMethod<String>('banco'))!,
+  );
+}
+
+/// No desktop, o executável acompanha o app e o banco segue o padrão XDG
+/// (`~/.local/share/mapa-da-loja/historico.db`).
+(String, String) _caminhosDesktop() {
+  final env = Platform.environment;
+  final dados = env['XDG_DATA_HOME'] ?? '${env['HOME']}/.local/share';
+  final pasta = Directory('$dados/mapa-da-loja')..createSync(recursive: true);
+  return (
+    File(Platform.resolvedExecutable).parent.uri
+        .resolve('mockup-server')
+        .toFilePath(),
+    '${pasta.path}/historico.db',
+  );
+}
+
 /// Item do catálogo, espelho do JSON servido pelo mockup-server.
 /// [imagem] é o caminho de um asset local do app.
 class Produto {
   const Produto(this.imagem, this.nome, this.descricao);
+  Produto.fromJson(Map<String, dynamic> json)
+    : this(
+        json['imagem'] as String,
+        json['nome'] as String,
+        json['descricao'] as String,
+      );
   final String imagem;
   final String nome;
   final String descricao;
@@ -74,22 +101,26 @@ class LocalServer {
   final String _token;
   final int _port;
 
-  /// Busca o produto pelo [indice] linear do catálogo.
-  /// Lança [HttpException] para qualquer status diferente de 200.
-  Future<Produto> consultar(int indice) async {
-    final url = Uri.http('127.0.0.1:$_port', '/produtos/$indice');
-    final request = await _client.getUrl(url);
+  /// Faz uma requisição autenticada e devolve o JSON da resposta (ou `null`
+  /// quando não há corpo, como no 204). Lança [HttpException] se o status
+  /// não for 2xx.
+  Future<Object?> requisitar(
+    String metodo,
+    String caminho, [
+    Object? corpo,
+  ]) async {
+    final url = Uri.http('127.0.0.1:$_port', caminho);
+    final request = await _client.openUrl(metodo, url);
     request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_token');
-    final response = await request.close();
-    if (response.statusCode != 200) {
-      throw HttpException('HTTP ${response.statusCode}');
+    if (corpo != null) {
+      request.headers.contentType = ContentType.json;
+      request.write(jsonEncode(corpo));
     }
+    final response = await request.close();
     final body = await utf8.decoder.bind(response).join();
-    final json = jsonDecode(body) as Map<String, dynamic>;
-    return Produto(
-      json['imagem'] as String,
-      json['nome'] as String,
-      json['descricao'] as String,
-    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw HttpException('HTTP ${response.statusCode}', uri: url);
+    }
+    return body.isEmpty ? null : jsonDecode(body);
   }
 }
