@@ -1,3 +1,7 @@
+/// Ponto de entrada do app "Mapa da loja": navegação por uma sala com
+/// quatro expositores, consultando produtos num servidor local.
+library;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
@@ -11,6 +15,7 @@ import 'visitas.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // Credita as fotos de terceiros na tela de licenças do Flutter.
   LicenseRegistry.addLicense(() async* {
     yield LicenseEntryWithLineBreaks([
       'Fotos dos produtos · Flutter Gallery',
@@ -19,6 +24,8 @@ void main() {
   runApp(const ProviderScope(child: Presenter()));
 }
 
+/// Rotas do app. O [ShellRoute] mantém a barra inferior e limita a largura
+/// do conteúdo (510) para ficar legível em tablets e desktop.
 final router = GoRouter(
   routes: [
     ShellRoute(
@@ -59,6 +66,7 @@ final router = GoRouter(
   ],
 );
 
+/// Widget raiz: tema e roteamento.
 class Presenter extends StatelessWidget {
   const Presenter({super.key});
   @override
@@ -73,6 +81,7 @@ class Presenter extends StatelessWidget {
   );
 }
 
+/// Tela principal: mapa, setas de movimento e painel do produto atual.
 class Navegacao extends ConsumerWidget {
   const Navegacao({super.key});
   @override
@@ -80,7 +89,11 @@ class Navegacao extends ConsumerWidget {
     final api = ref.watch(serverProvider);
     final sala = ref.watch(salaProvider);
     final destino = sala.atual?.posicao;
+    // Só permite andar quando o servidor subiu e não há consulta em curso.
     final pronto = api.hasValue && !api.isLoading && !sala.consultando;
+    // Constrói uma seta. Ela pode: levar ao centro (sentido oposto ao
+    // expositor), andar entre repartições, ou ficar bloqueada (cinza mais
+    // escuro, para diferenciar de "desabilitada por carregamento").
     Widget seta(Direcao d, IconData icon) {
       final voltaAoCentro = sala.setaVoltaAoCentro(d);
       final bloqueada = !voltaAoCentro && sala.destinoPara(d) == null;
@@ -148,6 +161,7 @@ class Navegacao extends ConsumerWidget {
           produto: sala.atual?.produto,
           carregando: sala.consultando,
         ),
+        // Falha ao iniciar o servidor tem prioridade sobre erro de consulta.
         if (api.hasError) ...[
           const Text(
             'O servidor local não iniciou.',
@@ -164,6 +178,7 @@ class Navegacao extends ConsumerWidget {
   }
 }
 
+/// Lista das visitas da sessão, mais recentes primeiro.
 class Historico extends ConsumerWidget {
   const Historico({super.key});
   @override
@@ -171,6 +186,7 @@ class Historico extends ConsumerWidget {
     final visitas = ref.watch(salaProvider).visitas;
     return ListView.builder(
       padding: const EdgeInsets.all(20),
+      // Item 0 é o cabeçalho; os demais são as visitas.
       itemCount: visitas.length + 1,
       itemBuilder: (context, i) {
         if (i > 0) return _ProdutoCard(visitas[i - 1]);
@@ -201,6 +217,7 @@ class Historico extends ConsumerWidget {
   }
 }
 
+/// Título de tela padronizado.
 class _Titulo extends StatelessWidget {
   const _Titulo(this.texto);
   final String texto;
@@ -215,6 +232,8 @@ class _Titulo extends StatelessWidget {
   );
 }
 
+/// Cartão de uma visita no histórico. A imagem é decorativa para leitores
+/// de tela, pois o nome já descreve o produto.
 class _ProdutoCard extends StatelessWidget {
   const _ProdutoCard(this.visita);
   final Visita visita;

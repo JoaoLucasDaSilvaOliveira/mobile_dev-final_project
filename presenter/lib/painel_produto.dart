@@ -1,3 +1,6 @@
+/// Cartão com foto, nome e descrição do produto da posição atual.
+library;
+
 import 'package:flutter/material.dart';
 
 import 'server.dart';
@@ -5,6 +8,8 @@ import 'server.dart';
 const _fundoFoto = Color(0xffe9efea);
 const _silhueta = Color(0xffc6d4ce);
 
+/// Exibe três estados: vazio (no centro, com placeholders), carregando
+/// (skeleton pulsante anunciado a leitores de tela) e produto carregado.
 class PainelProduto extends StatelessWidget {
   const PainelProduto({
     super.key,
@@ -104,6 +109,7 @@ class PainelProduto extends StatelessWidget {
   }
 }
 
+/// Barra de skeleton ocupando a fração [fracao] da largura disponível.
 class _Linha extends StatelessWidget {
   const _Linha(this.fracao, this.altura);
   final double fracao;
@@ -121,6 +127,7 @@ class _Linha extends StatelessWidget {
   );
 }
 
+/// Oscila a opacidade do filho enquanto o conteúdo carrega.
 class _Pulso extends StatefulWidget {
   const _Pulso({required this.child});
   final Widget child;

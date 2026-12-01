@@ -7,6 +7,9 @@ import (
 	"testing"
 )
 
+// TestConsultaDeProduto cobre o caminho feliz para todo o catálogo e, em
+// seguida, a ordem das verificações: sem token válido a resposta é 401
+// mesmo para índices inválidos; com token, índices fora da faixa dão 400.
 func TestConsultaDeProduto(t *testing.T) {
 	api := handler("sessao")
 	for i, esperado := range produtos {
@@ -19,6 +22,7 @@ func TestConsultaDeProduto(t *testing.T) {
 			t.Fatalf("índice %d: %d %s", i, res.Code, res.Body.String())
 		}
 	}
+	// Casos de erro: token ausente/errado e índice fora da faixa ou não numérico.
 	for _, caso := range []struct {
 		indice, token string
 		status        int

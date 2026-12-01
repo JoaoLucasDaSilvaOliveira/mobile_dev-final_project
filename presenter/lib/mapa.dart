@@ -1,12 +1,19 @@
+/// Planta baixa interativa da sala, com o marcador do visitante.
+library;
+
 import 'package:flutter/material.dart';
 import 'package:photo_view/photo_view.dart';
 
 import 'visitas.dart';
 
+/// Mapa desenhado num sistema de coordenadas fixo de 350×270, com zoom e
+/// arrasto via PhotoView. [destino] nulo posiciona o marcador no centro.
 class Mapa extends StatelessWidget {
   const Mapa({super.key, required this.destino});
   final Posicao? destino;
 
+  /// Retângulos dos expositores, indexados por [Direcao.index]
+  /// (frente, direita, trás, esquerda).
   static const expositores = [
     Rect.fromLTWH(107, 28, 136, 24),
     Rect.fromLTWH(286, 79, 31, 112),
@@ -14,6 +21,8 @@ class Mapa extends StatelessWidget {
     Rect.fromLTWH(33, 79, 31, 112),
   ];
 
+  /// Ponto onde o visitante fica diante de uma repartição: no meio dela,
+  /// deslocado para dentro da sala (para o lado oposto à parede).
   static Offset ponto(Posicao posicao) {
     final rect = expositores[posicao.expositor.index];
     final fracao = (posicao.reparticao + 0.5) / reparticoesPorExpositor;
@@ -44,6 +53,9 @@ class Mapa extends StatelessWidget {
       child: Stack(
         children: [
           Positioned.fill(child: CustomPaint(painter: _Planta(destino))),
+          // Marcador do visitante; anima entre posições, respeitando a
+          // preferência de reduzir animações. A seta gira para apontar
+          // para o expositor (um quarto de volta por Direcao.index).
           AnimatedPositioned(
             duration: MediaQuery.disableAnimationsOf(context)
                 ? Duration.zero
@@ -71,6 +83,7 @@ class Mapa extends StatelessWidget {
         ],
       ),
     );
+    // O desenho não é acessível; o rótulo descreve a posição em texto.
     return Semantics(
       label: posicao == null
           ? 'Mapa, no centro da sala'
@@ -78,6 +91,8 @@ class Mapa extends StatelessWidget {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(16),
         child: AspectRatio(
+          // Janela mais baixa que o desenho: mostra a planta inteira
+          // ajustada, deixando o restante acessível via zoom/arrasto.
           aspectRatio: 350 / 190,
           child: PhotoView.customChild(
             childSize: const Size(350, 270),
@@ -93,6 +108,8 @@ class Mapa extends StatelessWidget {
   }
 }
 
+/// Pinta a planta: grade de fundo, paredes, expositores (destacando o
+/// atual), divisões entre repartições e um ponto em cada parada possível.
 class _Planta extends CustomPainter {
   _Planta(this.destino);
   final Posicao? destino;
@@ -155,6 +172,7 @@ class _Planta extends CustomPainter {
     }
   }
 
+  // Só o expositor destacado muda; o resto da planta é estático.
   @override
   bool shouldRepaint(_Planta oldDelegate) => oldDelegate.destino != destino;
 }
