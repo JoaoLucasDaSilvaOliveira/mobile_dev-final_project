@@ -11,7 +11,6 @@ import 'package:go_router/go_router.dart';
 import 'mapa.dart';
 import 'painel_produto.dart';
 import 'server.dart';
-import 'splash.dart';
 import 'visitas.dart';
 
 void main() {
@@ -28,10 +27,7 @@ void main() {
 /// Rotas do app. O [ShellRoute] mantém a barra inferior e limita a largura
 /// do conteúdo (510) para ficar legível em tablets e desktop.
 final router = GoRouter(
-  initialLocation: '/splash',
   routes: [
-    // Fora do shell: a splash ocupa a tela inteira, sem barra inferior.
-    GoRoute(path: '/splash', builder: (_, _) => const Splash()),
     ShellRoute(
       builder: (context, state, child) {
         final historico = state.uri.path == '/historico';

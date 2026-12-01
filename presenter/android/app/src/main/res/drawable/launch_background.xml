@@ -1,13 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Modify this file to customize your launch splash screen -->
+<!-- Splash até o Android 11: fundo do app com o ícone de loja centralizado.
+     No Android 12+ vale a configuração de values-v31/styles.xml. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Mesma cor de fundo do app, para emendar com a splash do Flutter. -->
     <item><color android:color="#FFF7F8F4" /></item>
-
-    <!-- You can insert your own image assets here -->
-    <!-- <item>
-        <bitmap
-            android:gravity="center"
-            android:src="@mipmap/launch_image" />
-    </item> -->
+    <item android:drawable="@drawable/ic_splash" android:gravity="center" />
 </layer-list>
